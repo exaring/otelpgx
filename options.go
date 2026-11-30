@@ -55,6 +55,18 @@ func WithTracerAttributes(attrs ...attribute.KeyValue) Option {
 	})
 }
 
+// WithSpanErrorFilter controls which errors are recorded on spans.
+// Return true to record the error and set the span status to Error.
+// Return false to omit the exception event, error status, and SQLSTATE attribute.
+// The filter may be called concurrently and only receives non-nil errors other
+// than sql.ErrNoRows and errors wrapping it. A nil filter uses the default
+// behavior. Database operation metrics use their standard error classification.
+func WithSpanErrorFilter(filter func(error) bool) Option {
+	return optionFunc(func(cfg *tracerConfig) {
+		cfg.spanErrorFilter = filter
+	})
+}
+
 // WithMeterAttributes specifies additional attributes to be added to metrics.
 func WithMeterAttributes(attrs ...attribute.KeyValue) Option {
 	return optionFunc(func(cfg *tracerConfig) {

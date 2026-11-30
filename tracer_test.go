@@ -9,10 +9,12 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -561,6 +563,106 @@ func TestTracer_spanName(t *testing.T) {
 			require.Greater(t, len(spans), 0, "no spans recorded")
 
 			assert.Equal(t, tt.wantName, spans[0].Name)
+		})
+	}
+}
+
+func TestTracer_spanErrorFilter(t *testing.T) {
+	ignoreCancellation := WithSpanErrorFilter(func(err error) bool {
+		return !errors.Is(err, context.Canceled)
+	})
+	dbError := &pgconn.PgError{Code: "28P01", Message: "invalid password"}
+	tests := []struct {
+		name           string
+		err            error
+		opts           []Option
+		wantSpanError  bool
+		wantSQLState   string
+		wantErrorCount int64
+	}{
+		{
+			name:           "cancellation is recorded by default",
+			err:            context.Canceled,
+			wantSpanError:  true,
+			wantErrorCount: 1,
+		},
+		{
+			name:           "wrapped cancellation is filtered from the span only",
+			err:            fmt.Errorf("query: %w", context.Canceled),
+			opts:           []Option{ignoreCancellation},
+			wantErrorCount: 1,
+		},
+		{
+			name:           "database error still records the SQLSTATE",
+			err:            fmt.Errorf("query: %w", dbError),
+			opts:           []Option{ignoreCancellation},
+			wantSpanError:  true,
+			wantSQLState:   "28P01",
+			wantErrorCount: 1,
+		},
+		{
+			name: "wrapped no rows remains exempt",
+			err:  fmt.Errorf("query: %w", pgx.ErrNoRows),
+			opts: []Option{WithSpanErrorFilter(func(error) bool { return true })},
+		},
+		{
+			name: "success remains exempt",
+			opts: []Option{WithSpanErrorFilter(func(error) bool { return true })},
+		},
+		{
+			name:           "nil filter restores default recording",
+			err:            context.Canceled,
+			opts:           []Option{ignoreCancellation, WithSpanErrorFilter(nil)},
+			wantSpanError:  true,
+			wantErrorCount: 1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			recorder := tracetest.NewSpanRecorder()
+			tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+			reader := sdkmetric.NewManualReader()
+			mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+			t.Cleanup(func() { require.NoError(t, tp.Shutdown(context.Background())) })
+			t.Cleanup(func() { require.NoError(t, mp.Shutdown(context.Background())) })
+			opts := append([]Option{WithTracerProvider(tp), WithMeterProvider(mp)}, tt.opts...)
+			tracer := NewTracer(opts...)
+
+			ctx := context.Background()
+			parentCtx, parentSpan := tp.Tracer("test").Start(ctx, "parent")
+			queryCtx := tracer.TraceQueryStart(parentCtx, nil, pgx.TraceQueryStartData{SQL: "SELECT 1"})
+			tracer.TraceQueryEnd(queryCtx, nil, pgx.TraceQueryEndData{Err: tt.err})
+			parentSpan.End()
+
+			spans := recorder.Ended()
+			require.Len(t, spans, 2)
+			span := spans[0]
+			if tt.wantSpanError {
+				assert.Equal(t, sdktrace.Status{Code: codes.Error, Description: tt.err.Error()}, span.Status())
+				require.Len(t, span.Events(), 1)
+				assert.Equal(t, "exception", span.Events()[0].Name)
+			} else {
+				assert.Equal(t, codes.Unset, span.Status().Code)
+				assert.Empty(t, span.Events())
+			}
+			attrs := attribute.NewSet(span.Attributes()...)
+			state, ok := attrs.Value(SQLStateKey)
+			assert.Equal(t, tt.wantSQLState != "", ok)
+			assert.Equal(t, tt.wantSQLState, state.AsString())
+
+			var rm metricdata.ResourceMetrics
+			require.NoError(t, reader.Collect(ctx, &rm))
+			require.Len(t, rm.ScopeMetrics, 1)
+			var errorCount int64
+			for _, m := range rm.ScopeMetrics[0].Metrics {
+				if m.Name == string(DBClientOperationErrorsKey) {
+					points := m.Data.(metricdata.Sum[int64]).DataPoints
+					require.Len(t, points, 1)
+					errorCount = points[0].Value
+				}
+			}
+			assert.Equal(t, tt.wantErrorCount, errorCount)
 		})
 	}
 }

@@ -45,3 +45,16 @@ if err := otelpgx.RecordStats(conn); err != nil {
 ```
 
 See [options.go](options.go) for the full list of options.
+
+### Filtering span errors
+
+Use `WithSpanErrorFilter` to omit expected errors from spans while keeping
+other errors visible. This example omits client cancellations, including wrapped errors.
+
+```go
+cfg.ConnConfig.Tracer = otelpgx.NewTracer(
+    otelpgx.WithSpanErrorFilter(func(err error) bool {
+        return !errors.Is(err, context.Canceled)
+    }),
+)
+```

@@ -81,6 +81,7 @@ type Tracer struct {
 
 	fullQuerySpanName       bool
 	spanNameCtxFunc         SpanNameCtxFunc
+	spanErrorFilter         func(error) bool
 	prefixQuerySpanName     bool
 	logSQLStatement         bool
 	logConnectionDetails    bool
@@ -99,6 +100,7 @@ type tracerConfig struct {
 
 	fullQuerySpanName       bool
 	spanNameCtxFunc         SpanNameCtxFunc
+	spanErrorFilter         func(error) bool
 	prefixQuerySpanName     bool
 	logSQLStatement         bool
 	logConnectionDetails    bool
@@ -151,6 +153,7 @@ func NewTracer(opts ...Option) *Tracer {
 		meterAttrs:              cfg.meterAttrs,
 		fullQuerySpanName:       cfg.fullQuerySpanName,
 		spanNameCtxFunc:         cfg.spanNameCtxFunc,
+		spanErrorFilter:         cfg.spanErrorFilter,
 		prefixQuerySpanName:     cfg.prefixQuerySpanName,
 		logSQLStatement:         cfg.logSQLStatement,
 		logConnectionDetails:    cfg.logConnectionDetails,
@@ -206,18 +209,20 @@ func (t *Tracer) createAttributeSets() {
 	}
 }
 
-// recordSpanError handles all error handling to be applied on the provided span.
-// The provided error must be non-nil and not a sql.ErrNoRows error.
-// Otherwise, recordSpanError will be a no-op.
-func recordSpanError(span trace.Span, err error) {
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
+func (t *Tracer) recordSpanError(span trace.Span, err error) {
+	if err == nil || errors.Is(err, sql.ErrNoRows) || !span.IsRecording() {
+		return
+	}
+	if t.spanErrorFilter != nil && !t.spanErrorFilter(err) {
+		return
+	}
 
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) {
-			span.SetAttributes(SQLStateKey.String(pgErr.Code))
-		}
+	span.RecordError(err)
+	span.SetStatus(codes.Error, err.Error())
+
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		span.SetAttributes(SQLStateKey.String(pgErr.Code))
 	}
 }
 
@@ -362,7 +367,7 @@ func (t *Tracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQ
 		return
 	}
 
-	recordSpanError(span, data.Err)
+	t.recordSpanError(span, data.Err)
 
 	if data.Err == nil {
 		span.SetAttributes(RowsAffectedKey.Int64(data.CommandTag.RowsAffected()))
@@ -421,7 +426,7 @@ func (t *Tracer) TraceCopyFromEnd(ctx context.Context, _ *pgx.Conn, data pgx.Tra
 		span.SetAttributes(RowsAffectedKey.Int64(data.CommandTag.RowsAffected()))
 	}
 
-	recordSpanError(span, data.Err)
+	t.recordSpanError(span, data.Err)
 	span.End()
 }
 
@@ -516,7 +521,7 @@ func (t *Tracer) TraceBatchQuery(ctx context.Context, conn *pgx.Conn, data pgx.T
 	spanName := t.spanName(data.SQL, operationName, "batch query ")
 
 	_, span := t.tracer.Start(ctx, spanName, opts...)
-	recordSpanError(span, data.Err)
+	t.recordSpanError(span, data.Err)
 
 	span.End()
 }
@@ -535,7 +540,7 @@ func (t *Tracer) TraceBatchEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceB
 		return
 	}
 
-	recordSpanError(span, data.Err)
+	t.recordSpanError(span, data.Err)
 	span.End()
 }
 
@@ -584,7 +589,7 @@ func (t *Tracer) TraceConnectEnd(ctx context.Context, data pgx.TraceConnectEndDa
 		return
 	}
 
-	recordSpanError(span, data.Err)
+	t.recordSpanError(span, data.Err)
 	span.End()
 }
 
@@ -652,7 +657,7 @@ func (t *Tracer) TracePrepareEnd(ctx context.Context, _ *pgx.Conn, data pgx.Trac
 		return
 	}
 
-	recordSpanError(span, data.Err)
+	t.recordSpanError(span, data.Err)
 	span.End()
 }
 
@@ -710,7 +715,7 @@ func (t *Tracer) TraceAcquireEnd(ctx context.Context, _ *pgxpool.Pool, data pgxp
 		return
 	}
 
-	recordSpanError(span, data.Err)
+	t.recordSpanError(span, data.Err)
 	span.End()
 }
 
