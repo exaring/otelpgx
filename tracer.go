@@ -685,7 +685,7 @@ func (t *Tracer) TraceAcquireStart(ctx context.Context, pool *pgxpool.Pool, data
 
 	attrs = append(attrs, t.tracerAttrs...)
 
-	if t.logConnectionDetails && pool != nil && pool.Config() != nil && pool.Config().ConnConfig != nil {
+	if t.logConnectionDetails && pool != nil {
 		attrs = appendConnectionAttributes(attrs, pool.Config().ConnConfig)
 	}
 
