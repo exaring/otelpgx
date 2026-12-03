@@ -26,6 +26,10 @@ const (
 	meterName  = "github.com/exaring/otelpgx"
 )
 
+// connectionAttributesKey is the key of the connection attributes in the
+// custom data of a connection.
+const connectionAttributesKey = "github.com/exaring/otelpgx.connectionAttributes"
+
 const (
 	sqlOperationUnknown = "UNKNOWN"
 )
@@ -281,6 +285,19 @@ func appendConnectionAttributes(attrs []attribute.KeyValue, config *pgx.ConnConf
 	)
 }
 
+// appendCachedConnectionAttributes appends the attributes of the config of conn
+// to attrs. The config of a connection never changes, so the attributes are
+// built on first use and kept in the custom data of the connection.
+func appendCachedConnectionAttributes(attrs []attribute.KeyValue, conn *pgx.Conn) []attribute.KeyValue {
+	data := conn.PgConn().CustomData()
+	connAttrs, ok := data[connectionAttributesKey].([]attribute.KeyValue)
+	if !ok {
+		connAttrs = appendConnectionAttributes(nil, conn.Config())
+		data[connectionAttributesKey] = connAttrs
+	}
+	return append(attrs, connAttrs...)
+}
+
 // TraceQueryStart is called at the beginning of Query, QueryRow, and Exec calls.
 // The returned context is used for the rest of the call and will be passed to TraceQueryEnd.
 func (t *Tracer) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
@@ -307,7 +324,7 @@ func (t *Tracer) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.T
 	attrs = append(attrs, t.tracerAttrs...)
 
 	if t.logConnectionDetails && conn != nil {
-		attrs = appendConnectionAttributes(attrs, conn.Config())
+		attrs = appendCachedConnectionAttributes(attrs, conn)
 	}
 
 	operationName := t.spanNameCtxFunc(ctx, data.SQL)
@@ -398,7 +415,7 @@ func (t *Tracer) TraceCopyFromStart(ctx context.Context, conn *pgx.Conn, data pg
 	attrs = append(attrs, semconv.DBCollectionName(data.TableName.Sanitize()))
 
 	if t.logConnectionDetails && conn != nil {
-		attrs = appendConnectionAttributes(attrs, conn.Config())
+		attrs = appendCachedConnectionAttributes(attrs, conn)
 	}
 
 	opts = append(opts,
@@ -457,7 +474,7 @@ func (t *Tracer) TraceBatchStart(ctx context.Context, conn *pgx.Conn, data pgx.T
 	attrs = append(attrs, semconv.DBOperationBatchSize(size))
 
 	if t.logConnectionDetails && conn != nil {
-		attrs = appendConnectionAttributes(attrs, conn.Config())
+		attrs = appendCachedConnectionAttributes(attrs, conn)
 	}
 
 	opts = append(opts,
@@ -496,7 +513,7 @@ func (t *Tracer) TraceBatchQuery(ctx context.Context, conn *pgx.Conn, data pgx.T
 	attrs = append(attrs, t.tracerAttrs...)
 
 	if t.logConnectionDetails && conn != nil {
-		attrs = appendConnectionAttributes(attrs, conn.Config())
+		attrs = appendCachedConnectionAttributes(attrs, conn)
 	}
 
 	operationName := t.spanNameCtxFunc(ctx, data.SQL)
@@ -623,7 +640,7 @@ func (t *Tracer) TracePrepareStart(ctx context.Context, conn *pgx.Conn, data pgx
 	}
 
 	if t.logConnectionDetails && conn != nil {
-		attrs = appendConnectionAttributes(attrs, conn.Config())
+		attrs = appendCachedConnectionAttributes(attrs, conn)
 	}
 
 	operationName := t.spanNameCtxFunc(ctx, data.SQL)
