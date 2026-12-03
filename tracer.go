@@ -262,19 +262,18 @@ func (t *Tracer) attributeSetFor(pgxOperation, operationName string) attribute.S
 	return attribute.NewSet(attrs...)
 }
 
-// connectionAttributesFromConfig returns a SpanStartOption that contains
-// attributes from the given connection config.
-func connectionAttributesFromConfig(config *pgx.ConnConfig) []attribute.KeyValue {
-	if config != nil {
-		return []attribute.KeyValue{
-			semconv.DBSystemNamePostgreSQL,
-			semconv.ServerAddress(config.Host),
-			semconv.ServerPort(int(config.Port)),
-			semconv.UserName(config.User),
-			semconv.DBNamespace(config.Database),
-		}
+// appendConnectionAttributes appends the attributes of the given connection
+// config to attrs.
+func appendConnectionAttributes(attrs []attribute.KeyValue, config *pgx.ConnConfig) []attribute.KeyValue {
+	if config == nil {
+		return attrs
 	}
-	return nil
+	return append(attrs,
+		semconv.ServerAddress(config.Host),
+		semconv.ServerPort(int(config.Port)),
+		semconv.UserName(config.User),
+		semconv.DBNamespace(config.Database),
+	)
 }
 
 // TraceQueryStart is called at the beginning of Query, QueryRow, and Exec calls.
@@ -303,7 +302,7 @@ func (t *Tracer) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.T
 	attrs = append(attrs, t.tracerAttrs...)
 
 	if t.logConnectionDetails && conn != nil {
-		attrs = append(attrs, connectionAttributesFromConfig(conn.Config())...)
+		attrs = appendConnectionAttributes(attrs, conn.Config())
 	}
 
 	operationName := t.spanNameCtxFunc(ctx, data.SQL)
@@ -394,7 +393,7 @@ func (t *Tracer) TraceCopyFromStart(ctx context.Context, conn *pgx.Conn, data pg
 	attrs = append(attrs, semconv.DBCollectionName(data.TableName.Sanitize()))
 
 	if t.logConnectionDetails && conn != nil {
-		attrs = append(attrs, connectionAttributesFromConfig(conn.Config())...)
+		attrs = appendConnectionAttributes(attrs, conn.Config())
 	}
 
 	opts = append(opts,
@@ -453,7 +452,7 @@ func (t *Tracer) TraceBatchStart(ctx context.Context, conn *pgx.Conn, data pgx.T
 	attrs = append(attrs, semconv.DBOperationBatchSize(size))
 
 	if t.logConnectionDetails && conn != nil {
-		attrs = append(attrs, connectionAttributesFromConfig(conn.Config())...)
+		attrs = appendConnectionAttributes(attrs, conn.Config())
 	}
 
 	opts = append(opts,
@@ -492,7 +491,7 @@ func (t *Tracer) TraceBatchQuery(ctx context.Context, conn *pgx.Conn, data pgx.T
 	attrs = append(attrs, t.tracerAttrs...)
 
 	if t.logConnectionDetails && conn != nil {
-		attrs = append(attrs, connectionAttributesFromConfig(conn.Config())...)
+		attrs = appendConnectionAttributes(attrs, conn.Config())
 	}
 
 	operationName := t.spanNameCtxFunc(ctx, data.SQL)
@@ -561,7 +560,7 @@ func (t *Tracer) TraceConnectStart(ctx context.Context, data pgx.TraceConnectSta
 	attrs = append(attrs, t.tracerAttrs...)
 
 	if t.logConnectionDetails && data.ConnConfig != nil {
-		attrs = append(attrs, connectionAttributesFromConfig(data.ConnConfig)...)
+		attrs = appendConnectionAttributes(attrs, data.ConnConfig)
 	}
 
 	opts = append(opts,
@@ -619,7 +618,7 @@ func (t *Tracer) TracePrepareStart(ctx context.Context, conn *pgx.Conn, data pgx
 	}
 
 	if t.logConnectionDetails && conn != nil {
-		attrs = append(attrs, connectionAttributesFromConfig(conn.Config())...)
+		attrs = appendConnectionAttributes(attrs, conn.Config())
 	}
 
 	operationName := t.spanNameCtxFunc(ctx, data.SQL)
@@ -682,7 +681,7 @@ func (t *Tracer) TraceAcquireStart(ctx context.Context, pool *pgxpool.Pool, data
 	attrs = append(attrs, t.tracerAttrs...)
 
 	if t.logConnectionDetails && pool != nil && pool.Config() != nil && pool.Config().ConnConfig != nil {
-		attrs = append(attrs, connectionAttributesFromConfig(pool.Config().ConnConfig)...)
+		attrs = appendConnectionAttributes(attrs, pool.Config().ConnConfig)
 	}
 
 	opts = append(opts,
