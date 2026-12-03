@@ -816,3 +816,32 @@ func TestTracer_metricOperationName(t *testing.T) {
 		})
 	}
 }
+
+func TestTracer_operationDurationAttributes(t *testing.T) {
+	conn := newMockConn(t, "fakehost", 5432, "fakeuser", "fakedb")
+	reader := sdkmetric.NewManualReader()
+	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	tracer := NewTracer(WithMeterProvider(provider), WithTracerProvider(noop.NewTracerProvider()))
+
+	ctx := context.Background()
+	ctx = tracer.TraceQueryStart(ctx, conn, pgx.TraceQueryStartData{SQL: "SELECT * FROM users"})
+	tracer.TraceQueryEnd(ctx, conn, pgx.TraceQueryEndData{})
+
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(ctx, &rm))
+
+	var got []attribute.Set
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if m.Name == "db.client.operation.duration" {
+				got = append(got, dataPointAttributes(m.Data)...)
+			}
+		}
+	}
+	want := attribute.NewSet(
+		attribute.String("db.system.name", "postgresql"),
+		PGXOperationTypeKey.String(pgxOperationQuery),
+	)
+	require.Len(t, got, 1)
+	assert.True(t, want.Equals(&got[0]), "attributes = %v, want %v", got[0].ToSlice(), want.ToSlice())
+}
