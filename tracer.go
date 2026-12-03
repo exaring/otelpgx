@@ -55,6 +55,10 @@ const (
 	DBClientOperationErrorsKey = attribute.Key("db.client.operation.errors")
 )
 
+// spanKindClient is built once because boxing the span kind into an option
+// allocates.
+var spanKindClient = trace.WithSpanKind(trace.SpanKindClient)
+
 type startTimeCtxKey struct{}
 
 // metricOperationNameCtxKey threads WithMetricOperationName's computed value
@@ -334,7 +338,7 @@ func (t *Tracer) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.T
 	}
 
 	opts = append(opts,
-		trace.WithSpanKind(trace.SpanKindClient),
+		spanKindClient,
 		trace.WithAttributes(attrs...),
 	)
 
@@ -412,7 +416,7 @@ func (t *Tracer) TraceCopyFromStart(ctx context.Context, conn *pgx.Conn, data pg
 	}
 
 	opts = append(opts,
-		trace.WithSpanKind(trace.SpanKindClient),
+		spanKindClient,
 		trace.WithAttributes(attrs...),
 	)
 
@@ -471,7 +475,7 @@ func (t *Tracer) TraceBatchStart(ctx context.Context, conn *pgx.Conn, data pgx.T
 	}
 
 	opts = append(opts,
-		trace.WithSpanKind(trace.SpanKindClient),
+		spanKindClient,
 		trace.WithAttributes(attrs...),
 	)
 
@@ -523,7 +527,7 @@ func (t *Tracer) TraceBatchQuery(ctx context.Context, conn *pgx.Conn, data pgx.T
 	}
 
 	opts = append(opts,
-		trace.WithSpanKind(trace.SpanKindClient),
+		spanKindClient,
 		trace.WithAttributes(attrs...),
 	)
 
@@ -579,7 +583,7 @@ func (t *Tracer) TraceConnectStart(ctx context.Context, data pgx.TraceConnectSta
 	}
 
 	opts = append(opts,
-		trace.WithSpanKind(trace.SpanKindClient),
+		spanKindClient,
 		trace.WithAttributes(attrs...),
 	)
 
@@ -644,7 +648,7 @@ func (t *Tracer) TracePrepareStart(ctx context.Context, conn *pgx.Conn, data pgx
 	}
 
 	opts = append(opts,
-		trace.WithSpanKind(trace.SpanKindClient),
+		spanKindClient,
 		trace.WithAttributes(attrs...),
 	)
 
@@ -700,7 +704,7 @@ func (t *Tracer) TraceAcquireStart(ctx context.Context, pool *pgxpool.Pool, data
 	}
 
 	opts = append(opts,
-		trace.WithSpanKind(trace.SpanKindClient),
+		spanKindClient,
 		trace.WithAttributes(attrs...),
 	)
 
