@@ -19,6 +19,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 	"go.opentelemetry.io/otel/trace/noop"
 )
 
@@ -443,6 +444,7 @@ func TestTracer_spanAttributes(t *testing.T) {
 			require.Greater(t, len(spans), 0, "no spans recorded")
 
 			span := spans[0]
+			require.Equal(t, trace.SpanKindClient, span.SpanKind)
 
 			for key, want := range tt.wantStrAttrs {
 				v, ok := findAttr(span.Attributes, key)
