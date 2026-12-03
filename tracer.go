@@ -258,7 +258,7 @@ func (t *Tracer) recordOperationDuration(ctx context.Context, pgxOperation, oper
 	if !ok {
 		return
 	}
-	duration := time.Since(startTime).Seconds()
+	duration := float64(time.Since(startTime)) / float64(time.Second)
 	if operationName == "" {
 		t.operationDuration.Inst().Record(ctx, duration, t.metricRecordOptions[pgxOperation]...)
 		return
