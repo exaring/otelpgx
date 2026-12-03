@@ -79,6 +79,7 @@ type Tracer struct {
 	spanStartOptionsPool sync.Pool
 	attributeSlicePool   sync.Pool
 	metricAttrs          map[string]attribute.Set
+	metricRecordOptions  map[string][]metric.RecordOption
 
 	operationDuration dbconv.ClientOperationDuration
 	operationErrors   metric.Int64Counter
@@ -198,7 +199,6 @@ func (t *Tracer) createMetrics() {
 }
 
 func (t *Tracer) createAttributeSets() {
-	t.metricAttrs = make(map[string]attribute.Set)
 	operations := []string{
 		pgxOperationQuery,
 		pgxOperationCopy,
@@ -207,9 +207,12 @@ func (t *Tracer) createAttributeSets() {
 		pgxOperationPrepare,
 		pgxOperationAcquire,
 	}
+	t.metricAttrs = make(map[string]attribute.Set, len(operations))
+	t.metricRecordOptions = make(map[string][]metric.RecordOption, len(operations))
 	for _, op := range operations {
 		attrs := append(t.meterAttrs, PGXOperationTypeKey.String(op))
 		t.metricAttrs[op] = attribute.NewSet(attrs...)
+		t.metricRecordOptions[op] = []metric.RecordOption{metric.WithAttributeSet(t.metricAttrs[op])}
 	}
 }
 
@@ -247,9 +250,16 @@ func (t *Tracer) incrementOperationErrorCount(ctx context.Context, err error, pg
 // recordOperationDuration will compute and record the time since the start of
 // an operation. See incrementOperationErrorCount for the operationName parameter.
 func (t *Tracer) recordOperationDuration(ctx context.Context, pgxOperation, operationName string) {
-	if startTime, ok := ctx.Value(startTimeCtxKey{}).(time.Time); ok {
-		t.operationDuration.RecordSet(ctx, time.Since(startTime).Seconds(), t.attributeSetFor(pgxOperation, operationName))
+	startTime, ok := ctx.Value(startTimeCtxKey{}).(time.Time)
+	if !ok {
+		return
 	}
+	duration := time.Since(startTime).Seconds()
+	if operationName == "" {
+		t.operationDuration.Inst().Record(ctx, duration, t.metricRecordOptions[pgxOperation]...)
+		return
+	}
+	t.operationDuration.RecordSet(ctx, duration, t.attributeSetFor(pgxOperation, operationName))
 }
 
 // attributeSetFor returns the attribute.Set to record metrics against for a
