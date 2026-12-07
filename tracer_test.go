@@ -309,6 +309,15 @@ func findAttr(attrs []attribute.KeyValue, key string) (attribute.Value, bool) {
 	return attribute.Value{}, false
 }
 
+// usersSummary is a QuerySummaryFunc that summarizes statements on the users
+// table and returns "" for anything else.
+func usersSummary(_ context.Context, sql string) string {
+	if strings.Contains(sql, "FROM users") {
+		return "SELECT users"
+	}
+	return ""
+}
+
 func TestTracer_spanAttributes(t *testing.T) {
 	conn := newMockConn(t, "fakehost", 5432, "fakeuser", "fakedb")
 
@@ -424,6 +433,53 @@ func TestTracer_spanAttributes(t *testing.T) {
 				"db.query.text": "SELECT * FROM payments WHERE id = $1",
 			},
 			absentAttrs: []string{"pgx.query.parameters"},
+		},
+		{
+			name: "query with summary",
+			opts: []Option{WithQuerySummaryFunc(usersSummary)},
+			drive: func(ctx context.Context, tracer *Tracer, conn *pgx.Conn) {
+				ctx = tracer.TraceQueryStart(ctx, conn, pgx.TraceQueryStartData{SQL: "SELECT * FROM users"})
+				tracer.TraceQueryEnd(ctx, conn, pgx.TraceQueryEndData{})
+			},
+			wantStrAttrs: map[string]string{
+				"db.query.summary":  "SELECT users",
+				"db.operation.name": "SELECT",
+			},
+		},
+		{
+			name: "prepare with summary",
+			opts: []Option{WithQuerySummaryFunc(usersSummary)},
+			drive: func(ctx context.Context, tracer *Tracer, conn *pgx.Conn) {
+				ctx = tracer.TracePrepareStart(ctx, conn, pgx.TracePrepareStartData{Name: "stmt1", SQL: "SELECT * FROM users"})
+				tracer.TracePrepareEnd(ctx, conn, pgx.TracePrepareEndData{})
+			},
+			wantStrAttrs: map[string]string{
+				"db.query.summary":  "SELECT users",
+				"db.operation.name": "SELECT",
+			},
+		},
+		{
+			name: "batch query with summary",
+			opts: []Option{WithQuerySummaryFunc(usersSummary)},
+			drive: func(ctx context.Context, tracer *Tracer, conn *pgx.Conn) {
+				tracer.TraceBatchQuery(ctx, conn, pgx.TraceBatchQueryData{SQL: "SELECT * FROM users"})
+			},
+			wantStrAttrs: map[string]string{
+				"db.query.summary":  "SELECT users",
+				"db.operation.name": "SELECT",
+			},
+		},
+		{
+			name: "query with empty summary",
+			opts: []Option{WithQuerySummaryFunc(usersSummary)},
+			drive: func(ctx context.Context, tracer *Tracer, conn *pgx.Conn) {
+				ctx = tracer.TraceQueryStart(ctx, conn, pgx.TraceQueryStartData{SQL: "SELECT 1"})
+				tracer.TraceQueryEnd(ctx, conn, pgx.TraceQueryEndData{})
+			},
+			wantStrAttrs: map[string]string{
+				"db.operation.name": "SELECT",
+			},
+			absentAttrs: []string{"db.query.summary"},
 		},
 	}
 
@@ -545,6 +601,44 @@ func TestTracer_spanName(t *testing.T) {
 			})},
 			drive:    query,
 			wantName: "custom",
+		},
+		{
+			name:     "query with summary",
+			opts:     []Option{WithQuerySummaryFunc(usersSummary)},
+			drive:    query,
+			wantName: "SELECT users",
+		},
+		{
+			name:     "prepare with summary",
+			opts:     []Option{WithQuerySummaryFunc(usersSummary)},
+			drive:    prepare,
+			wantName: "SELECT users",
+		},
+		{
+			name:     "batch query with summary",
+			opts:     []Option{WithQuerySummaryFunc(usersSummary)},
+			drive:    batch,
+			wantName: "SELECT users",
+		},
+		{
+			name:     "summary with prefix",
+			opts:     []Option{WithQuerySummaryFunc(usersSummary), WithQuerySpanNamePrefix()},
+			drive:    prepare,
+			wantName: "prepare SELECT users",
+		},
+		{
+			name:     "full SQL takes precedence over summary",
+			opts:     []Option{WithQuerySummaryFunc(usersSummary), WithFullSQLInSpanName()},
+			drive:    query,
+			wantName: sql,
+		},
+		{
+			name: "empty summary falls back to operation name",
+			opts: []Option{WithQuerySummaryFunc(func(context.Context, string) string {
+				return ""
+			})},
+			drive:    query,
+			wantName: "SELECT",
 		},
 	}
 

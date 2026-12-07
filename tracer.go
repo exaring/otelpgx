@@ -90,6 +90,7 @@ type Tracer struct {
 
 	fullQuerySpanName       bool
 	spanNameCtxFunc         SpanNameCtxFunc
+	querySummaryFunc        QuerySummaryFunc
 	spanErrorFilter         func(error) bool
 	prefixQuerySpanName     bool
 	logSQLStatement         bool
@@ -109,6 +110,7 @@ type tracerConfig struct {
 
 	fullQuerySpanName       bool
 	spanNameCtxFunc         SpanNameCtxFunc
+	querySummaryFunc        QuerySummaryFunc
 	spanErrorFilter         func(error) bool
 	prefixQuerySpanName     bool
 	logSQLStatement         bool
@@ -162,6 +164,7 @@ func NewTracer(opts ...Option) *Tracer {
 		meterAttrs:              cfg.meterAttrs,
 		fullQuerySpanName:       cfg.fullQuerySpanName,
 		spanNameCtxFunc:         cfg.spanNameCtxFunc,
+		querySummaryFunc:        cfg.querySummaryFunc,
 		spanErrorFilter:         cfg.spanErrorFilter,
 		prefixQuerySpanName:     cfg.prefixQuerySpanName,
 		logSQLStatement:         cfg.logSQLStatement,
@@ -342,6 +345,7 @@ func (t *Tracer) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.T
 	}
 
 	operationName := t.spanNameCtxFunc(ctx, data.SQL)
+	attrs, baseName := t.appendQuerySummary(ctx, attrs, data.SQL, operationName)
 
 	if t.logSQLStatement {
 		attrs = append(attrs,
@@ -359,22 +363,37 @@ func (t *Tracer) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.T
 		trace.WithAttributes(attrs...),
 	)
 
-	spanName := t.spanName(data.SQL, operationName, "query ")
+	spanName := t.spanName(data.SQL, baseName, "query ")
 
 	ctx, _ = t.tracer.Start(ctx, spanName, opts...)
 
 	return ctx
 }
 
+// appendQuerySummary appends the db.query.summary attribute to attrs when
+// WithQuerySummaryFunc is set and returns the base span name: the summary if
+// there is one, operationName otherwise.
+func (t *Tracer) appendQuerySummary(ctx context.Context, attrs []attribute.KeyValue, sql, operationName string) ([]attribute.KeyValue, string) {
+	if t.querySummaryFunc == nil {
+		return attrs, operationName
+	}
+	summary := t.querySummaryFunc(ctx, sql)
+	if summary == "" {
+		return attrs, operationName
+	}
+	return append(attrs, semconv.DBQuerySummary(summary)), summary
+}
+
 // spanName builds the span name following the OpenTelemetry database span
-// conventions: the low-cardinality operation name (operationName, e.g.
-// "SELECT") by default, or the full SQL statement when WithFullSQLInSpanName is
-// set, optionally prefixed when WithQuerySpanNamePrefix is set.
+// conventions: the low-cardinality baseName (the query summary when
+// WithQuerySummaryFunc provides one, the operation name, e.g. "SELECT",
+// otherwise) by default, or the full SQL statement when WithFullSQLInSpanName
+// is set, optionally prefixed when WithQuerySpanNamePrefix is set.
 //
 // See https://opentelemetry.io/docs/specs/semconv/db/database-spans/ for the
 // span name guidance this follows.
-func (t *Tracer) spanName(sql, operationName, prefix string) string {
-	name := operationName
+func (t *Tracer) spanName(sql, baseName, prefix string) string {
+	name := baseName
 	if t.fullQuerySpanName {
 		name = sql
 	}
@@ -531,6 +550,7 @@ func (t *Tracer) TraceBatchQuery(ctx context.Context, conn *pgx.Conn, data pgx.T
 	}
 
 	operationName := t.spanNameCtxFunc(ctx, data.SQL)
+	attrs, baseName := t.appendQuerySummary(ctx, attrs, data.SQL, operationName)
 
 	if t.logSQLStatement {
 		attrs = append(attrs,
@@ -548,7 +568,7 @@ func (t *Tracer) TraceBatchQuery(ctx context.Context, conn *pgx.Conn, data pgx.T
 		trace.WithAttributes(attrs...),
 	)
 
-	spanName := t.spanName(data.SQL, operationName, "batch query ")
+	spanName := t.spanName(data.SQL, baseName, "batch query ")
 
 	_, span := t.tracer.Start(ctx, spanName, opts...)
 	t.recordSpanError(span, data.Err)
@@ -658,6 +678,7 @@ func (t *Tracer) TracePrepareStart(ctx context.Context, conn *pgx.Conn, data pgx
 	}
 
 	operationName := t.spanNameCtxFunc(ctx, data.SQL)
+	attrs, baseName := t.appendQuerySummary(ctx, attrs, data.SQL, operationName)
 	attrs = append(attrs, semconv.DBOperationName(operationName))
 
 	if t.logSQLStatement {
@@ -669,7 +690,7 @@ func (t *Tracer) TracePrepareStart(ctx context.Context, conn *pgx.Conn, data pgx
 		trace.WithAttributes(attrs...),
 	)
 
-	spanName := t.spanName(data.SQL, operationName, "prepare ")
+	spanName := t.spanName(data.SQL, baseName, "prepare ")
 
 	ctx, _ = t.tracer.Start(ctx, spanName, opts...)
 
