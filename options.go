@@ -109,6 +109,28 @@ func WithDisableAcquireTracer() Option {
 	})
 }
 
+// QuerySummaryFunc returns a low-cardinality summary of a SQL statement, such
+// as "SELECT users" or "INSERT orders", for the db.query.summary attribute.
+// Return "" to omit the summary for a particular statement.
+type QuerySummaryFunc func(ctx context.Context, sql string) string
+
+// WithQuerySummaryFunc sets the db.query.summary attribute on query, prepare,
+// and batch-query spans to the value returned by fn, and uses it as the span
+// name, as recommended by the OpenTelemetry database span conventions. Unlike
+// WithSpanNameFunc/WithSpanNameCtxFunc, it does not change the
+// db.operation.name attribute.
+//
+// When fn returns "", the attribute is omitted and the span name falls back to
+// the operation name. WithFullSQLInSpanName and WithQuerySpanNamePrefix still
+// apply to the span name. fn is only called for sampled spans.
+//
+// See https://opentelemetry.io/docs/specs/semconv/db/database-spans/.
+func WithQuerySummaryFunc(fn QuerySummaryFunc) Option {
+	return optionFunc(func(cfg *tracerConfig) {
+		cfg.querySummaryFunc = fn
+	})
+}
+
 // SpanNameFunc is a function that can be used to generate a span name for a
 // SQL. The function will be called with the SQL statement as a parameter.
 type SpanNameFunc func(stmt string) string

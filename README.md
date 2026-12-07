@@ -58,3 +58,19 @@ cfg.ConnConfig.Tracer = otelpgx.NewTracer(
     }),
 )
 ```
+
+### Query summaries
+
+Use `WithQuerySummaryFunc` to set the `db.query.summary` attribute, e.g. the
+operation plus its target table. As recommended by the
+[database span conventions](https://opentelemetry.io/docs/specs/semconv/db/database-spans/),
+the summary is also used as the span name, while `db.operation.name` keeps the
+plain operation. Return `""` to omit the summary for a statement.
+
+```go
+cfg.ConnConfig.Tracer = otelpgx.NewTracer(
+    otelpgx.WithQuerySummaryFunc(func(ctx context.Context, sql string) string {
+        return mySummarizer(sql) // e.g. "SELECT users"
+    }),
+)
+```
